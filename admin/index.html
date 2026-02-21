@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Content OS - Панель управления</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🤖 AI Content OS - Панель управления</h1>
+            <div class="status-indicator">
+                <span id="apiStatus" class="status-badge">Проверка...</span>
+            </div>
+        </header>
+
+        <nav class="tabs">
+            <button class="tab-button active" data-tab="sources">📰 Источники</button>
+            <button class="tab-button" data-tab="keywords">🔍 Ключевые слова</button>
+            <button class="tab-button" data-tab="queries">📋 Поисковые запросы</button>
+            <button class="tab-button" data-tab="news">📄 Новости</button>
+            <button class="tab-button" data-tab="stats">📊 Статистика</button>
+        </nav>
+
+        <!-- Sources Tab -->
+        <div id="sources-tab" class="tab-content active">
+            <div class="section-header">
+                <h2>Источники новостей</h2>
+                <button class="btn btn-primary" onclick="showAddSourceModal()">+ Добавить источник</button>
+            </div>
+            <div id="sourcesList" class="cards-grid">
+                <!-- Sources will be loaded here -->
+            </div>
+        </div>
+
+        <!-- Keywords Tab -->
+        <div id="keywords-tab" class="tab-content">
+            <div class="section-header">
+                <h2>Ключевые слова</h2>
+                <button class="btn btn-primary" onclick="showAddKeywordModal()">+ Добавить ключевое слово</button>
+            </div>
+            <div id="keywordsList" class="cards-grid">
+                <!-- Keywords will be loaded here -->
+            </div>
+        </div>
+
+        <!-- Queries Tab -->
+        <div id="queries-tab" class="tab-content">
+            <div class="section-header">
+                <h2>Поисковые запросы</h2>
+                <button class="btn btn-primary" onclick="showAddQueryModal()">+ Создать запрос</button>
+            </div>
+            <div id="queriesList" class="cards-grid">
+                <!-- Queries will be loaded here -->
+            </div>
+        </div>
+
+        <!-- News Tab -->
+        <div id="news-tab" class="tab-content">
+            <div class="section-header">
+                <h2>Новости</h2>
+                <div class="filters">
+                    <select id="newsFilter" onchange="loadNews()">
+                        <option value="all">Все новости</option>
+                        <option value="pending">Ожидают модерации</option>
+                        <option value="approved">Одобренные</option>
+                        <option value="published">Опубликованные</option>
+                    </select>
+                </div>
+            </div>
+            <div id="newsList" class="news-list">
+                <!-- News will be loaded here -->
+            </div>
+        </div>
+
+        <!-- Stats Tab -->
+        <div id="stats-tab" class="tab-content">
+            <h2>Статистика</h2>
+            <div class="stats-grid">
+                <div class="stat-card">
+                    <h3>Источников</h3>
+                    <p id="statsSources">-</p>
+                </div>
+                <div class="stat-card">
+                    <h3>Ключевых слов</h3>
+                    <p id="statsKeywords">-</p>
+                </div>
+                <div class="stat-card">
+                    <h3>Новостей</h3>
+                    <p id="statsNews">-</p>
+                </div>
+                <div class="stat-card">
+                    <h3>Опубликовано</h3>
+                    <p id="statsPublished">-</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Add Source Modal -->
+    <div id="addSourceModal" class="modal">
+        <div class="modal-content">
+            <span class="close" onclick="closeModal('addSourceModal')">&times;</span>
+            <h2>Добавить источник</h2>
+            <form id="addSourceForm" onsubmit="addSource(event)">
+                <label>Название:</label>
+                <input type="text" name="name" required>
+                
+                <label>Тип:</label>
+                <select name="source_type" required onchange="toggleSourceFields()">
+                    <option value="rss">RSS Feed</option>
+                    <option value="api">API</option>
+                    <option value="webhook">Webhook</option>
+                </select>
+                
+                <label>URL:</label>
+                <input type="url" name="source_url" required>
+                
+                <div id="apiKeyField" style="display: none;">
+                    <label>API Key:</label>
+                    <input type="text" name="api_key">
+                </div>
+                
+                <label>Приоритет:</label>
+                <input type="number" name="priority" value="5" min="0" max="10">
+                
+                <label>Интервал обновления (секунды):</label>
+                <input type="number" name="update_interval" value="3600" min="60">
+                
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Добавить</button>
+                    <button type="button" class="btn btn-secondary" onclick="closeModal('addSourceModal')">Отмена</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Add Keyword Modal -->
+    <div id="addKeywordModal" class="modal">
+        <div class="modal-content">
+            <span class="close" onclick="closeModal('addKeywordModal')">&times;</span>
+            <h2>Добавить ключевое слово</h2>
+            <form id="addKeywordForm" onsubmit="addKeyword(event)">
+                <label>Ключевое слово:</label>
+                <input type="text" name="keyword" required>
+                
+                <label>Категория:</label>
+                <input type="text" name="category" placeholder="technology, business, science...">
+                
+                <label>Язык:</label>
+                <select name="language">
+                    <option value="ru">Русский</option>
+                    <option value="en">English</option>
+                </select>
+                
+                <label>Тип совпадения:</label>
+                <select name="match_type">
+                    <option value="contains">Содержит</option>
+                    <option value="exact">Точное совпадение</option>
+                </select>
+                
+                <label>Приоритет:</label>
+                <input type="number" name="priority" value="5" min="0" max="10">
+                
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Добавить</button>
+                    <button type="button" class="btn btn-secondary" onclick="closeModal('addKeywordModal')">Отмена</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>

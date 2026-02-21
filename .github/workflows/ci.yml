@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v2
+    
+    - name: Validate docker-compose files
+      run: |
+        docker compose -f docker-compose.yml config
+        docker compose -f docker-compose.grafana.yml config
+        docker compose -f docker-compose.logging.yml config
+    
+    - name: Test database migrations
+      run: |
+        docker run --rm -v $(pwd)/database/migrations:/migrations postgres:15-alpine \
+          sh -c "for f in /migrations/*.sql; do echo 'Testing: $f'; psql -U postgres -f \$f -d postgres || exit 1; done"
+    
+    - name: Validate workflow JSON syntax
+      run: |
+        for file in workflows/*.json; do
+          if [ -f "$file" ]; then
+            python3 -m json.tool "$file" > /dev/null || exit 1
+          fi
+        done
+    
+    - name: Check shell scripts
+      run: |
+        shellcheck scripts/**/*.sh || true
+
+  security-scan:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Run Trivy vulnerability scanner
+      uses: aquasecurity/trivy-action@master
+      with:
+        scan-type: 'fs'
+        scan-ref: '.'
+        format: 'sarif'
+        output: 'trivy-results.sarif'
+    
+    - name: Upload Trivy results to GitHub Security
+      uses: github/codeql-action/upload-sarif@v2
+      with:
+        sarif_file: 'trivy-results.sarif'

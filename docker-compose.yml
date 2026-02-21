@@ -1,0 +1,303 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: aicontentos-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-aicontentos}
+      POSTGRES_USER: ${DB_USER:-aicontentos}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-ChangeThisPassword123}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/migrations:/docker-entrypoint-initdb.d:ro
+      - ./backups/postgres:/backups
+    networks:
+      - aicontentos-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-aicontentos}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    container_name: aicontentos-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    networks:
+      - aicontentos-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # n8n - Workflow Automation Platform
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: aicontentos-n8n
+    restart: unless-stopped
+    ports:
+      - "${N8N_PORT:-5678}:5678"
+    environment:
+      # Basic Configuration
+      - N8N_PROTOCOL=${N8N_PROTOCOL:-https}
+      - N8N_HOST=${DOMAIN:-localhost}
+      - N8N_PORT=5678
+      - N8N_WEBHOOK_URL=${WEBHOOK_URL:-https://${DOMAIN:-localhost}}
+      
+      # Security
+      - N8N_ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      - N8N_USER_MANAGEMENT_JWT_SECRET=${JWT_SECRET}
+      - GENERIC_TIMEZONE=${TZ:-Europe/Moscow}
+      
+      # Database
+      - DB_TYPE=postgresdb
+      - DB_POSTGRESDB_HOST=postgres
+      - DB_POSTGRESDB_PORT=5432
+      - DB_POSTGRESDB_DATABASE=${DB_NAME:-aicontentos}
+      - DB_POSTGRESDB_USER=${DB_USER:-aicontentos}
+      - DB_POSTGRESDB_PASSWORD=${DB_PASSWORD}
+      
+      # Performance
+      - EXECUTIONS_DATA_PRUNE=true
+      - EXECUTIONS_DATA_MAX_AGE=${EXECUTIONS_DATA_MAX_AGE:-168}
+      - EXECUTIONS_DATA_PRUNE_MAX_COUNT=${EXECUTIONS_DATA_PRUNE_MAX_COUNT:-10000}
+      - N8N_METRICS=${N8N_METRICS:-true}
+      - N8N_SKIP_WEBHOOK_DEREGISTRATION_SHUTDOWN=true
+      
+      # User Management
+      - N8N_USER_MANAGEMENT_DISABLED=false
+      
+      # Paths
+      - N8N_USER_FOLDER=/home/node/.n8n
+      - WEBHOOK_TUNNEL_URL=${WEBHOOK_URL:-https://${DOMAIN:-localhost}}
+      
+      # Additional
+      - N8N_DIAGNOSTICS_ENABLED=${N8N_DIAGNOSTICS_ENABLED:-true}
+      - N8N_PERSONALIZATION_ENABLED=false
+      - N8N_DEFAULT_LOCALE=${N8N_DEFAULT_LOCALE:-ru}
+      
+      # OpenAI (for AI nodes)
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./workflows:/home/node/.n8n/workflows
+      - ./data:/files
+      - ./logs/n8n:/home/node/.n8n/logs
+    networks:
+      - aicontentos-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:5678/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  # Nginx Reverse Proxy
+  nginx:
+    image: nginx:alpine
+    container_name: aicontentos-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./config/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./config/nginx/sites:/etc/nginx/conf.d:ro
+      - ./config/nginx/waf-rules.conf:/etc/nginx/conf.d/waf-rules.conf:ro
+      - ./config/ssl:/etc/nginx/ssl:ro
+      - ./logs/nginx:/var/log/nginx
+      - ./admin:/app/admin:ro
+      - certbot_www:/var/www/certbot
+      - certbot_conf:/etc/letsencrypt
+    networks:
+      - aicontentos-network
+    depends_on:
+      - n8n
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # News API Server (для публикации на сайт)
+  news-api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: aicontentos-news-api
+    restart: unless-stopped
+    environment:
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=${DB_NAME:-aicontentos}
+      - DB_USER=${DB_USER:-aicontentos}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - WEBHOOK_URL=${WEBHOOK_URL:-https://${DOMAIN:-localhost}}
+      - UPLOAD_FOLDER=/app/uploads/images
+      - JWT_SECRET=${JWT_SECRET}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-*}
+    volumes:
+      - news_images:/app/uploads/images
+    networks:
+      - aicontentos-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:5000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Config API Server (для управления настройками)
+  config-api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: aicontentos-config-api
+    restart: unless-stopped
+    command: ["gunicorn", "--bind", "0.0.0.0:5001", "--workers", "2", "config_api:app"]
+    environment:
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=${DB_NAME:-aicontentos}
+      - DB_USER=${DB_USER:-aicontentos}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - JWT_SECRET=${JWT_SECRET}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-*}
+    networks:
+      - aicontentos-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:5001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # SEO API Server (для проверки уникальности и SEO)
+  seo-api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: aicontentos-seo-api
+    restart: unless-stopped
+    command: ["gunicorn", "--bind", "0.0.0.0:5002", "--workers", "2", "seo_api:app"]
+    environment:
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=${DB_NAME:-aicontentos}
+      - DB_USER=${DB_USER:-aicontentos}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - WEBHOOK_URL=${WEBHOOK_URL:-https://${DOMAIN:-localhost}}
+      - JWT_SECRET=${JWT_SECRET}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-*}
+    networks:
+      - aicontentos-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:5002/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Auth API Server (для аутентификации)
+  auth-api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: aicontentos-auth-api
+    restart: unless-stopped
+    command: ["gunicorn", "--bind", "0.0.0.0:5003", "--workers", "2", "auth_api:app"]
+    environment:
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=${DB_NAME:-aicontentos}
+      - DB_USER=${DB_USER:-aicontentos}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - JWT_SECRET=${JWT_SECRET}
+      - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-admin123}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-*}
+    networks:
+      - aicontentos-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:5003/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Swagger UI Server (API документация)
+  swagger-ui:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: aicontentos-swagger-ui
+    restart: unless-stopped
+    command: ["gunicorn", "--bind", "0.0.0.0:5004", "--workers", "1", "swagger_server:app"]
+    environment:
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - ./docs/openapi.yaml:/app/docs/openapi.yaml:ro
+    networks:
+      - aicontentos-network
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:5004/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Certbot for SSL Certificates
+  certbot:
+    image: certbot/certbot:latest
+    container_name: aicontentos-certbot
+    restart: unless-stopped
+    volumes:
+      - certbot_www:/var/www/certbot
+      - certbot_conf:/etc/letsencrypt
+    networks:
+      - aicontentos-network
+    entrypoint: "/bin/sh -c 'trap exit TERM; while :; do certbot renew; sleep 12h & wait $${!}; done;'"
+    depends_on:
+      - nginx
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  n8n_data:
+    driver: local
+  certbot_www:
+    driver: local
+  certbot_conf:
+    driver: local
+  news_images:
+    driver: local
+
+networks:
+  aicontentos-network:
+    driver: bridge
+    name: aicontentos-network

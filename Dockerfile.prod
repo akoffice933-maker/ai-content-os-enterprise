@@ -1,0 +1,59 @@
+# Multi-stage Dockerfile for AI Content OS Enterprise
+# Production-ready image with optimizations
+
+# Stage 1: Base image with dependencies
+FROM node:18-alpine AS base
+RUN apk add --no-cache \
+    curl \
+    wget \
+    bash \
+    postgresql-client \
+    && rm -rf /var/cache/apk/*
+
+# Stage 2: n8n runtime
+FROM base AS n8n-runtime
+WORKDIR /app
+RUN npm install -g n8n@latest
+
+# Stage 3: Python tools (for AI scripts)
+FROM python:3.11-slim AS python-tools
+WORKDIR /app
+RUN pip install --no-cache-dir \
+    requests \
+    openai \
+    psycopg2-binary \
+    && rm -rf /root/.cache/pip
+
+# Stage 4: Final production image
+FROM base AS production
+WORKDIR /app
+
+# Copy n8n from runtime stage
+COPY --from=n8n-runtime /usr/local/bin/n8n /usr/local/bin/n8n
+COPY --from=n8n-runtime /usr/local/lib/node_modules/n8n /usr/local/lib/node_modules/n8n
+
+# Copy Python tools
+COPY --from=python-tools /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
+COPY --from=python-tools /usr/local/bin /usr/local/bin
+
+# Copy application files
+COPY scripts/ /app/scripts/
+COPY database/ /app/database/
+COPY workflows/ /app/workflows/
+COPY config/ /app/config/
+
+# Set permissions
+RUN chmod +x /app/scripts/*.sh
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
+    CMD curl -f http://localhost:5678/healthz || exit 1
+
+# Entrypoint
+ENTRYPOINT ["/app/scripts/entrypoint.sh"]
+CMD ["start"]
+
+# Labels
+LABEL maintainer="AI Content OS Team"
+LABEL version="1.0.0"
+LABEL description="AI Content OS Enterprise - Production Image"

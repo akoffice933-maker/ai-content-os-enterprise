@@ -1,0 +1,277 @@
+{
+  "name": "Generate AI Image for News",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "start",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "webhookId": "generate-news-image"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id, title, summary, category FROM pending_news WHERE id = $1",
+        "additionalFields": {
+          "queryParameters": {
+            "parameters": [
+              {
+                "name": "news_id",
+                "value": "={{ $json.body.news_id }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "fetch-news",
+      "name": "Fetch News",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "model": "dall-e-3",
+        "prompt": "={{ $json.title }}. {{ $json.summary }}. Professional news illustration, high quality, photorealistic",
+        "size": "1024x1024",
+        "quality": "standard",
+        "n": 1
+      },
+      "id": "generate-image",
+      "name": "Generate Image (DALL-E)",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1,
+      "position": [650, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.data[0].url }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "download-image",
+      "name": "Download Image",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ $('Fetch News').item.json.id }}_ai_{{ $now.format('YYYYMMDDHHmmss') }}.png",
+        "fileContent": "={{ $binary.data }}",
+        "options": {}
+      },
+      "id": "save-image",
+      "name": "Save Image",
+      "type": "n8n-nodes-base.writeFile",
+      "typeVersion": 1,
+      "position": [1050, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WEBHOOK_URL }}/api/news/{{ $('Fetch News').item.json.id }}/image",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": []
+        },
+        "sendBinaryData": true,
+        "binaryPropertyName": "data",
+        "options": {}
+      },
+      "id": "upload-to-api",
+      "name": "Upload to API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1250, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO news_images (news_id, image_url, image_path, image_type, source, generated_by, generation_prompt) VALUES ($1, $2, $3, 'png', 'ai_generated', 'dalle', $4) RETURNING id",
+        "additionalFields": {
+          "queryParameters": {
+            "parameters": [
+              {
+                "name": "news_id",
+                "value": "={{ $('Fetch News').item.json.id }}"
+              },
+              {
+                "name": "image_url",
+                "value": "={{ $json.url }}"
+              },
+              {
+                "name": "image_path",
+                "value": "={{ $('Save Image').item.json.fileName }}"
+              },
+              {
+                "name": "prompt",
+                "value": "={{ $('Generate Image (DALL-E)').item.json.prompt }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "save-to-db",
+      "name": "Save to Database",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [1450, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE pending_news SET image_url = $1, image_generated = TRUE, image_source = 'ai_generated' WHERE id = $2",
+        "additionalFields": {
+          "queryParameters": {
+            "parameters": [
+              {
+                "name": "image_url",
+                "value": "={{ $('Upload to API').item.json.url }}"
+              },
+              {
+                "name": "news_id",
+                "value": "={{ $('Fetch News').item.json.id }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "update-news",
+      "name": "Update News",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [1650, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO ai_api_usage (workflow_id, model, tokens_used, cost_usd, success, error_message) VALUES ('generate-news-image', 'dall-e-3', 0, $1, true, null)",
+        "additionalFields": {
+          "queryParameters": {
+            "parameters": [
+              {
+                "name": "cost",
+                "value": "={{ $('Generate Image (DALL-E)').item.json.usage?.total_cost || 0.04 }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "log-usage",
+      "name": "Log AI Usage",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [1850, 300]
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Fetch News",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch News": {
+      "main": [
+        [
+          {
+            "node": "Generate Image (DALL-E)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Image (DALL-E)": {
+      "main": [
+        [
+          {
+            "node": "Download Image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download Image": {
+      "main": [
+        [
+          {
+            "node": "Save Image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Image": {
+      "main": [
+        [
+          {
+            "node": "Upload to API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload to API": {
+      "main": [
+        [
+          {
+            "node": "Save to Database",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save to Database": {
+      "main": [
+        [
+          {
+            "node": "Update News",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update News": {
+      "main": [
+        [
+          {
+            "node": "Log AI Usage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1"
+}

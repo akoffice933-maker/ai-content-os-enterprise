@@ -1,0 +1,232 @@
+openapi: 3.0.3
+info:
+  title: AI Content OS Enterprise API
+  description: Enterprise API for news collection, moderation, and AI-powered content generation
+  version: 1.0.0
+  contact:
+    name: AI Content OS Team
+    email: support@aicontentos.com
+
+servers:
+  - url: https://api.aicontentos.com/v1
+    description: Production server
+  - url: http://localhost:5678/v1
+    description: Local development server
+
+paths:
+  /news:
+    get:
+      summary: Get news articles
+      tags:
+        - News
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, approved, published]
+      responses:
+        '200':
+          description: List of news articles
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/NewsArticle'
+                  total:
+                    type: integer
+                  limit:
+                    type: integer
+                  offset:
+                    type: integer
+
+    post:
+      summary: Create news article
+      tags:
+        - News
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewsArticleInput'
+      responses:
+        '201':
+          description: News article created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NewsArticle'
+
+  /news/{id}:
+    get:
+      summary: Get news article by ID
+      tags:
+        - News
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: News article
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NewsArticle'
+
+    patch:
+      summary: Update news article
+      tags:
+        - News
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewsArticleUpdate'
+      responses:
+        '200':
+          description: News article updated
+
+  /ai/analyze:
+    post:
+      summary: Analyze content with AI
+      tags:
+        - AI
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                content:
+                  type: string
+                model:
+                  type: string
+                  default: gpt-4
+      responses:
+        '200':
+          description: AI analysis result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  analysis:
+                    type: string
+                  tokens_used:
+                    type: integer
+                  cost_usd:
+                    type: number
+
+  /metrics/cost:
+    get:
+      summary: Get AI cost metrics
+      tags:
+        - Metrics
+      parameters:
+        - name: period
+          in: query
+          schema:
+            type: string
+            enum: [day, week, month]
+            default: month
+      responses:
+        '200':
+          description: Cost metrics
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total_cost:
+                    type: number
+                  total_requests:
+                    type: integer
+                  period:
+                    type: string
+
+components:
+  schemas:
+    NewsArticle:
+      type: object
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        source:
+          type: string
+        url:
+          type: string
+        summary:
+          type: string
+        category:
+          type: string
+        status:
+          type: string
+          enum: [pending, approved, published]
+        created_at:
+          type: string
+          format: date-time
+
+    NewsArticleInput:
+      type: object
+      required:
+        - title
+        - url
+      properties:
+        title:
+          type: string
+        source:
+          type: string
+        url:
+          type: string
+        summary:
+          type: string
+        category:
+          type: string
+
+    NewsArticleUpdate:
+      type: object
+      properties:
+        title:
+          type: string
+        summary:
+          type: string
+        status:
+          type: string
+          enum: [pending, approved, published]
+
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+security:
+  - bearerAuth: []

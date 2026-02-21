@@ -1,0 +1,304 @@
+{
+  "name": "Telegram Alerts System",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "id": "schedule",
+      "name": "Check Every 5 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT date, total_cost FROM ai_cost_daily WHERE date = CURRENT_DATE AND total_cost > $1",
+        "additionalFields": {
+          "queryParameters": {
+            "parameters": [
+              {
+                "name": "daily_limit",
+                "value": "={{ $env.DAILY_COST_LIMIT || 10 }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "check-daily-cost",
+      "name": "Check Daily Cost",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [450, 200]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT COUNT(*) as error_count FROM workflow_executions WHERE status = 'error' AND created_at > NOW() - INTERVAL '1 hour'",
+        "options": {}
+      },
+      "id": "check-errors",
+      "name": "Check Recent Errors",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [450, 400]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "condition1",
+              "leftValue": "={{ $json.total_cost }}",
+              "rightValue": "={{ $env.DAILY_COST_LIMIT || 10 }}",
+              "operator": {
+                "type": "number",
+                "operation": "larger"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "check-cost-threshold",
+      "name": "Cost Exceeded?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [650, 200]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "condition1",
+              "leftValue": "={{ $json.error_count }}",
+              "rightValue": "5",
+              "operator": {
+                "type": "number",
+                "operation": "larger"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "check-error-threshold",
+      "name": "Too Many Errors?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [650, 400]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "🚨 ALERT: Daily AI cost limit exceeded!\n\n💰 Current cost: ${{ $('Check Daily Cost').item.json.total_cost }}\n📊 Limit: ${{ $env.DAILY_COST_LIMIT || 10 }}\n📅 Date: {{ $('Check Daily Cost').item.json.date }}\n\n⚠️ Please review AI usage immediately.",
+        "options": {}
+      },
+      "id": "send-cost-alert",
+      "name": "Send Cost Alert",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.1,
+      "position": [850, 100],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "⚠️ ALERT: High error rate detected!\n\n❌ Errors in last hour: {{ $('Check Recent Errors').item.json.error_count }}\n⏰ Time: {{ $now }}\n\n🔍 Please check workflow executions and system logs.",
+        "options": {}
+      },
+      "id": "send-error-alert",
+      "name": "Send Error Alert",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.1,
+      "position": [850, 500],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT COUNT(*) as count FROM pending_news WHERE published_at IS NULL AND found_at < NOW() - INTERVAL '24 hours'",
+        "options": {}
+      },
+      "id": "check-stale-news",
+      "name": "Check Stale News",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [450, 600]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "condition1",
+              "leftValue": "={{ $json.count }}",
+              "rightValue": "10",
+              "operator": {
+                "type": "number",
+                "operation": "larger"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "check-stale-threshold",
+      "name": "Too Many Stale?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [650, 600]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "📰 NOTICE: Stale news detected\n\n📊 Unpublished news older than 24h: {{ $('Check Stale News').item.json.count }}\n\n💡 Consider reviewing and publishing or removing stale items.",
+        "options": {}
+      },
+      "id": "send-stale-alert",
+      "name": "Send Stale Alert",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.1,
+      "position": [850, 600],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram",
+          "name": "Telegram Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Check Every 5 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Check Daily Cost",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Check Recent Errors",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Check Stale News",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Daily Cost": {
+      "main": [
+        [
+          {
+            "node": "Cost Exceeded?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cost Exceeded?": {
+      "main": [
+        [
+          {
+            "node": "Send Cost Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Check Recent Errors": {
+      "main": [
+        [
+          {
+            "node": "Too Many Errors?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Too Many Errors?": {
+      "main": [
+        [
+          {
+            "node": "Send Error Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Check Stale News": {
+      "main": [
+        [
+          {
+            "node": "Too Many Stale?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Too Many Stale?": {
+      "main": [
+        [
+          {
+            "node": "Send Stale Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1"
+}

@@ -1,0 +1,258 @@
+{
+  "name": "SEO and Uniqueness Check",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      },
+      "id": "schedule",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id, title, summary FROM pending_news WHERE published_at IS NULL AND is_approved = true ORDER BY found_at DESC LIMIT 10",
+        "options": {}
+      },
+      "id": "get-news",
+      "name": "Get Pending News",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WEBHOOK_URL }}/api/seo/check/{{ $json.id }}",
+        "options": {}
+      },
+      "id": "check-seo",
+      "name": "Check SEO & Uniqueness",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "condition1",
+              "leftValue": "={{ $json.uniqueness_score }}",
+              "rightValue": "70",
+              "operator": {
+                "type": "number",
+                "operation": "smaller"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "check-uniqueness",
+      "name": "Check Uniqueness Threshold",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4",
+        "prompt": "Перепиши следующий текст, сохраняя смысл и основные факты, но сделав его уникальным и SEO-оптимизированным:\n\n{{ $('Get Pending News').item.json.title }}\n\n{{ $('Get Pending News').item.json.summary }}",
+        "options": {
+          "temperature": 0.7,
+          "maxTokens": 2000
+        }
+      },
+      "id": "rewrite-content",
+      "name": "Rewrite Content (AI)",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1,
+      "position": [1050, 400],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE pending_news SET summary = $1 WHERE id = $2",
+        "additionalFields": {
+          "queryParameters": {
+            "parameters": [
+              {
+                "name": "rewritten_text",
+                "value": "={{ $json.choices[0].message.content }}"
+              },
+              {
+                "name": "news_id",
+                "value": "={{ $('Get Pending News').item.json.id }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "update-content",
+      "name": "Update Content",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [1250, 400]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO content_rewrites (news_id, original_text, rewritten_text, uniqueness_before, model_used, tokens_used, cost_usd) VALUES ($1, $2, $3, $4, 'gpt-4', $5, $6)",
+        "additionalFields": {
+          "queryParameters": {
+            "parameters": [
+              {
+                "name": "news_id",
+                "value": "={{ $('Get Pending News').item.json.id }}"
+              },
+              {
+                "name": "original",
+                "value": "={{ $('Get Pending News').item.json.summary }}"
+              },
+              {
+                "name": "rewritten",
+                "value": "={{ $('Rewrite Content (AI)').item.json.choices[0].message.content }}"
+              },
+              {
+                "name": "uniqueness_before",
+                "value": "={{ $('Check SEO & Uniqueness').item.json.uniqueness_score }}"
+              },
+              {
+                "name": "tokens",
+                "value": "={{ $json.usage.total_tokens }}"
+              },
+              {
+                "name": "cost",
+                "value": "={{ $json.usage.total_cost || 0.03 }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "log-rewrite",
+      "name": "Log Rewrite",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [1450, 400]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WEBHOOK_URL }}/api/seo/check/{{ $('Get Pending News').item.json.id }}",
+        "options": {}
+      },
+      "id": "recheck-seo",
+      "name": "Recheck SEO",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1650, 400]
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get Pending News",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Pending News": {
+      "main": [
+        [
+          {
+            "node": "Check SEO & Uniqueness",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check SEO & Uniqueness": {
+      "main": [
+        [
+          {
+            "node": "Check Uniqueness Threshold",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Uniqueness Threshold": {
+      "main": [
+        [
+          {
+            "node": "Rewrite Content (AI)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Rewrite Content (AI)": {
+      "main": [
+        [
+          {
+            "node": "Update Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Content": {
+      "main": [
+        [
+          {
+            "node": "Log Rewrite",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Rewrite": {
+      "main": [
+        [
+          {
+            "node": "Recheck SEO",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1"
+}

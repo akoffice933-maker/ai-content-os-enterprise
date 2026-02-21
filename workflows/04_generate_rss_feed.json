@@ -1,0 +1,123 @@
+{
+  "name": "Generate RSS Feed for Website",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "start",
+      "name": "Start",
+      "type": "n8n-nodes-base.start",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id, title, summary, url, source, published_at FROM pending_news WHERE published_at IS NOT NULL ORDER BY published_at DESC LIMIT 50",
+        "options": {}
+      },
+      "id": "fetch-published",
+      "name": "Fetch Published News",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Generate RSS XML\nconst items = $input.all();\nconst siteUrl = $env.WEBHOOK_URL || 'https://your-domain.com';\nconst feedTitle = 'AI Content OS News';\nconst feedDescription = 'Latest news from AI Content OS';\n\nlet rss = `<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\">\n  <channel>\n    <title>${feedTitle}</title>\n    <link>${siteUrl}</link>\n    <description>${feedDescription}</description>\n    <language>ru</language>\n    <lastBuildDate>${new Date().toUTCString()}</lastBuildDate>\n`;\n\nitems.forEach(item => {\n  const pubDate = new Date(item.json.published_at).toUTCString();\n  rss += `    <item>\n      <title><![CDATA[${item.json.title}]]></title>\n      <link>${item.json.url}</link>\n      <description><![CDATA[${item.json.summary || ''}]]></description>\n      <pubDate>${pubDate}</pubDate>\n      <source>${item.json.source || 'Unknown'}</source>\n      <guid>${siteUrl}/news/${item.json.id}</guid>\n    </item>\n`;\n});\n\nrss += `  </channel>\n</rss>`;\n\nreturn { json: { rss: rss } };"
+      },
+      "id": "generate-rss",
+      "name": "Generate RSS XML",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "fileName": "news-feed.xml",
+        "fileContent": "={{ $json.rss }}",
+        "options": {}
+      },
+      "id": "save-rss",
+      "name": "Save RSS File",
+      "type": "n8n-nodes-base.writeFile",
+      "typeVersion": 1,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $env.WEBSITE_API_URL }}/api/rss/update",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer {{ $env.WEBSITE_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "rss_content",
+              "value": "={{ $json.rss }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "upload-rss",
+      "name": "Upload RSS to Website",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1050, 300]
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Fetch Published News",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Published News": {
+      "main": [
+        [
+          {
+            "node": "Generate RSS XML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate RSS XML": {
+      "main": [
+        [
+          {
+            "node": "Save RSS File",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Upload RSS to Website",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1"
+}

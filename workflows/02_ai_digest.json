@@ -1,0 +1,108 @@
+{
+  "name": "AI News Digest Generator",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "start",
+      "name": "Start",
+      "type": "n8n-nodes-base.start",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id, title, summary, url FROM pending_news WHERE is_approved = true AND published_at IS NULL ORDER BY found_at DESC LIMIT 10",
+        "options": {}
+      },
+      "id": "fetch-pending",
+      "name": "Fetch Pending News",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4",
+        "options": {
+          "temperature": 0.7,
+          "maxTokens": 2000
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a news editor. Create a concise daily digest from the provided news articles."
+            },
+            {
+              "role": "user",
+              "content": "Create a daily news digest from these articles:\n\n{{ $json.map(item => `- ${item.title}: ${item.summary}`).join('\\n') }}"
+            }
+          ]
+        }
+      },
+      "id": "generate-digest",
+      "name": "Generate AI Digest",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1.3,
+      "position": [650, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "1",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO ai_api_usage (workflow_id, node_id, model, prompt_tokens, completion_tokens, total_tokens, cost_usd, request_timestamp, success) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), true)",
+        "additionalFields": {}
+      },
+      "id": "log-usage",
+      "name": "Log API Usage",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [850, 300]
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Fetch Pending News",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Pending News": {
+      "main": [
+        [
+          {
+            "node": "Generate AI Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate AI Digest": {
+      "main": [
+        [
+          {
+            "node": "Log API Usage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1"
+}

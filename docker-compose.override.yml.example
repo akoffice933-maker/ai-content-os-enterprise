@@ -1,0 +1,27 @@
+# Docker Compose Override для локальной разработки
+# Скопируйте этот файл в docker-compose.override.yml
+# cp docker-compose.override.yml.example docker-compose.override.yml
+
+version: '3.8'
+
+services:
+  # Упрощенная конфигурация для локального запуска
+  n8n:
+    ports:
+      - "5678:5678"  # Прямой доступ к n8n
+    environment:
+      - N8N_PROTOCOL=http
+      - N8N_HOST=localhost
+      - N8N_WEBHOOK_URL=http://localhost:5678
+    # Отключаем зависимости от SSL для локального запуска
+
+  nginx:
+    # Отключаем nginx для локального запуска (опционально)
+    # Можно закомментировать, если нужен nginx
+    profiles:
+      - disabled
+
+  certbot:
+    # Отключаем certbot для локального запуска
+    profiles:
+      - disabled
